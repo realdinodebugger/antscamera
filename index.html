@@ -1,0 +1,128 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<title>ANTS CAMERA</title><style>
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;background:#000;color:#fff;font:14px -apple-system,sans-serif}
+body{display:flex;flex-direction:column;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+main{flex:1;overflow:auto;min-height:0}
+[hidden]{display:none!important}
+button,select{background:#111;color:#fff;border:1px solid #444;border-radius:4px;padding:9px 12px;font:inherit}
+nav{display:flex}nav button{flex:1;border:0;background:#000;color:#888;padding:12px 0;font-size:11px}
+nav button.on{color:#fff;border-top:1px solid #fff}
+#cam{height:100%;display:flex;flex-direction:column}
+#view{flex:1;position:relative;min-height:0}video{width:100%;height:100%;object-fit:contain}
+#grid{position:absolute;pointer-events:none;border:1px solid #fff5}
+#grid{background:linear-gradient(90deg,transparent 33.2%,#fff6 33.3%,transparent 33.6%,transparent 66.4%,#fff6 66.6%,transparent 66.8%),linear-gradient(transparent 33.2%,#fff6 33.3%,transparent 33.6%,transparent 66.4%,#fff6 66.6%,transparent 66.8%)}
+#tip,#clock{position:absolute;left:8px;right:8px;text-align:center;text-shadow:0 0 4px #000}#tip{bottom:8px}#clock{top:8px}
+.row{display:flex;gap:8px;justify-content:center;align-items:center;padding:6px 10px;flex-wrap:wrap}
+label{display:flex;gap:10px;align-items:center;padding:6px 16px;color:#888}label input[type=range]{flex:1;accent-color:#fff}
+#shot{width:68px;height:68px;border-radius:50%;background:#fff;border:4px solid #888}#shot.rec{border-radius:14px;background:#888}
+section{padding:12px}p{padding:8px 4px;line-height:1.5;color:#888}
+#items{display:grid;grid-template-columns:repeat(3,1fr);gap:2px}
+#items div{aspect-ratio:1;position:relative;background:#111}#items img,#items video{width:100%;height:100%;object-fit:cover}
+#items span{position:absolute;left:4px;bottom:4px;text-shadow:0 0 4px #000}
+canvas{max-width:100%;max-height:45vh;display:block;margin:auto}
+</style></head><body><main>
+<div id="cam">
+<div id="view"><video id="v" playsinline autoplay muted></video><div id="grid"></div><div id="clock"></div><div id="tip">Tap the shutter to start the camera</div></div>
+<div id="ctl"></div>
+<div class="row"><button id="flip">Flip</button><button id="shot" aria-label="Shutter"></button><select id="timer"><option value="0">No timer</option><option value="3">3 s</option><option value="10">10 s</option></select>
+<select id="res" hidden><option value="1920">1080p</option><option value="3840">4K</option></select><select id="fps" hidden><option>30</option><option>24</option><option>60</option></select></div>
+</div>
+<section id="ai" hidden><p id="stats">Start the camera to see live analysis.</p><p id="advice"></p><button id="apply" hidden></button><p>Measured on your phone from the live picture. These are image-analysis rules, not a trained AI model.</p></section>
+<section id="lib" hidden><div class="row"><select id="sort"><option value="t">Newest</option><option value="score">Best score</option><option value="fav">Favorites</option></select></div><div id="items"></div></section>
+<section id="edit" hidden><p id="none">Choose a photo in Library.</p><div id="tools" hidden><canvas id="c"></canvas><p id="info"></p>
+<div class="row" id="presets"></div><div id="sliders"></div>
+<div class="row"><button id="undo">Undo</button><button id="copy">Save copy</button><button id="share">Export</button><button id="fav">Favorite</button><button id="del">Delete</button></div></div></section>
+<section id="set" hidden><label><input type="checkbox" id="gridOn" checked>Rule-of-thirds grid</label><label><input type="checkbox" id="aiOn" checked>Live suggestions</label><p>Photos and videos stay in this browser on this iPhone and are never uploaded. Safari can clear website data, so use Export to keep anything important in Photos or Files.</p></section>
+</main><nav></nav>
+<script>
+const $=id=>document.getElementById(id),v=$('v');
+let stream,mode='cam',facing='environment',rec,tilt=null,db,cur,img,hist=[],adj,busy;
+const pages={Camera:'cam',Video:'video',Assistant:'ai',Library:'lib',Editor:'edit',Settings:'set'};
+for(const [name,id] of Object.entries(pages)){const b=document.createElement('button');b.textContent=name;b.id='n-'+id;b.onclick=()=>go(id);document.querySelector('nav').append(b)}
+function go(id){if(rec)return;const was=mode;
+ for(const p of ['cam','ai','lib','edit','set'])$(p).hidden=p!==(id==='video'?'cam':id);
+ for(const p of Object.values(pages))$('n-'+p).className=p===id?'on':'';
+ if(id==='cam'||id==='video'){mode=id;$('res').hidden=$('fps').hidden=id!=='video';$('timer').hidden=id==='video';if(stream&&was!==id)start()}
+ if(id==='lib')list()}
+async function start(){stream?.getTracks().forEach(t=>t.stop());
+ const w=mode==='video'?+$('res').value:3840;
+ try{stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:facing,width:{ideal:w},height:{ideal:w*9/16},frameRate:{ideal:mode==='video'?+$('fps').value:30}},audio:mode==='video'});
+ v.srcObject=stream;await v.play();controls();$('tip').textContent=''}catch(e){stream=null;$('tip').textContent='Camera unavailable. Allow camera access in Safari and open this page over https. ('+e.name+')'}}
+const track=()=>stream.getVideoTracks()[0],set=o=>track().applyConstraints({advanced:[o]}).catch(()=>{});
+function controls(){const c=track().getCapabilities?.()||{},s=track().getSettings(),box=$('ctl');box.innerHTML='';
+ for(const [k,n] of [['zoom','Zoom'],['exposureCompensation','Exposure'],['iso','ISO'],['focusDistance','Focus'],['colorTemperature','White balance']]){if(!c[k]?.max)continue;
+  const l=document.createElement('label'),i=document.createElement('input');l.textContent=n;i.type='range';i.min=c[k].min;i.max=c[k].max;i.step=c[k].step||.1;i.value=s[k]??c[k].min;
+  i.oninput=()=>{const o={[k]:+i.value},m={iso:'exposureMode',focusDistance:'focusMode',colorTemperature:'whiteBalanceMode'}[k];if(m)o[m]='manual';set(o)};l.append(i);box.append(l)}
+ if(c.torch){const b=document.createElement('button');let on=false;b.textContent='Torch';b.onclick=()=>set({torch:on=!on});box.append(b)}
+ $('clock').textContent=s.width+' × '+s.height+(s.frameRate?', '+Math.round(s.frameRate)+' fps':'')}
+function measure(src,w,h){const c=document.createElement('canvas'),W=c.width=320,H=c.height=Math.round(320*h/w),x=c.getContext('2d',{willReadFrequently:true});x.drawImage(src,0,0,W,H);
+ const d=x.getImageData(0,0,W,H).data,g=new Float32Array(W*H);let sum=0,hi=0,lo=0,e=0,e2=0,n=0;
+ for(let i=0;i<g.length;i++){const l=.299*d[i*4]+.587*d[i*4+1]+.114*d[i*4+2];g[i]=l;sum+=l;if(l>250)hi++;if(l<6)lo++}
+ for(let y=1;y<H-1;y++)for(let X=1;X<W-1;X++){const i=y*W+X,l=4*g[i]-g[i-1]-g[i+1]-g[i-W]-g[i+W];e+=l;e2+=l*l;n++}
+ const m={mean:sum/g.length,hi:100*hi/g.length,lo:100*lo/g.length,sharp:e2/n-(e/n)**2};
+ m.score=Math.round(Math.max(0,Math.min(100,Math.min(60,Math.sqrt(m.sharp)*3)+40-Math.abs(m.mean-118)/4-m.hi*1.5-m.lo/2)));return m}
+setInterval(()=>{if(!stream||!v.videoWidth)return;
+ const r=v.getBoundingClientRect(),k=Math.min(r.width/v.videoWidth,r.height/v.videoHeight),gw=v.videoWidth*k,gh=v.videoHeight*k;
+ Object.assign($('grid').style,{width:gw+'px',height:gh+'px',left:(r.width-gw)/2+'px',top:(r.height-gh)/2+'px'});$('grid').hidden=!$('gridOn').checked;
+ const m=measure(v,v.videoWidth,v.videoHeight);let t='',ev=0;
+ if(m.hi>4){t='Highlights are clipping. Lower the exposure.';ev=-.3}else if(m.mean<60){t='The scene is dark. Add light or raise the exposure.';ev=.3}
+ else if(m.sharp<40)t='Looks soft. Hold steady or check focus.';else if(tilt!==null&&Math.abs(tilt)>2)t='Tilted by '+Math.abs(tilt).toFixed(0)+'°. Level the phone.';
+ $('tip').textContent=$('aiOn').checked?t:'';$('advice').textContent=t||'No problems detected.';
+ $('stats').textContent=`Brightness ${m.mean.toFixed(0)}/255, clipped highlights ${m.hi.toFixed(1)}%, crushed shadows ${m.lo.toFixed(1)}%, score ${m.score}/100`;
+ const c=track().getCapabilities?.().exposureCompensation,a=$('apply');a.hidden=!(ev&&c);a.textContent=`Apply ${ev>0?'+':''}${ev} EV`;
+ a.onclick=()=>set({exposureCompensation:Math.max(c.min,Math.min(c.max,(track().getSettings().exposureCompensation||0)+ev))})},600);
+addEventListener('devicemotion',e=>{const g=e.accelerationIncludingGravity;if(!g||Math.hypot(g.x,g.y)<4)return void(tilt=null);let a=((Math.atan2(g.x,g.y)*180/Math.PI)%90+90)%90;tilt=a>45?a-90:a});
+const open=new Promise(ok=>{const r=indexedDB.open('ants',1);r.onupgradeneeded=()=>r.result.createObjectStore('m',{keyPath:'t'});r.onsuccess=()=>ok(db=r.result)});
+const tx=async(m,f)=>{await open;return new Promise((ok,no)=>{const t=db.transaction('m',m),r=f(t.objectStore('m'));t.oncomplete=()=>ok(r.result);t.onerror=t.onabort=()=>{alert('Could not save. Storage may be full.');no(t.error)}})};
+const put=o=>tx('readwrite',s=>s.put(o));
+const toBlob=c=>new Promise(ok=>c.toBlob(ok,'image/jpeg',.95));
+async function shoot(){const c=document.createElement('canvas');c.width=v.videoWidth;c.height=v.videoHeight;c.getContext('2d').drawImage(v,0,0);
+ const score=measure(c,c.width,c.height).score;await put({t:Date.now(),blob:await toBlob(c),score,w:c.width,h:c.height});$('tip').textContent='Saved. Score '+score}
+function record(){if(rec)return rec.stop();const parts=[],t0=Date.now();rec=new MediaRecorder(stream);
+ const tick=setInterval(()=>$('clock').textContent='Recording '+Math.floor((Date.now()-t0)/1000)+' s',500);
+ rec.ondataavailable=e=>parts.push(e.data);
+ rec.onstop=async()=>{clearInterval(tick);const type=rec.mimeType;rec=null;$('shot').className='';await put({t:Date.now(),blob:new Blob(parts,{type}),video:true});$('clock').textContent='Video saved'};
+ rec.start(1000);$('shot').className='rec'}
+$('shot').onclick=async()=>{if(!stream){DeviceMotionEvent?.requestPermission?.().catch(()=>{});return start()}
+ if(mode==='video')return record();if(busy)return;busy=true;
+ for(let s=+$('timer').value;s>0;s--){$('clock').textContent=s;await new Promise(r=>setTimeout(r,1000))}
+ $('clock').textContent='';await shoot();busy=false};
+$('flip').onclick=()=>{if(rec)return;facing=facing==='user'?'environment':'user';if(stream)start()};
+$('res').onchange=$('fps').onchange=()=>{if(stream&&!rec)start()};
+let urls=[];
+async function list(){const k=$('sort').value;let a=await tx('readonly',s=>s.getAll());
+ if(k==='fav')a=a.filter(o=>o.fav);a.sort((x,y)=>k==='score'?(y.score||0)-(x.score||0):y.t-x.t);
+ urls.forEach(URL.revokeObjectURL);urls=[];$('items').innerHTML=a.length?'':'<p>Nothing here yet.</p>';
+ for(const o of a){const d=document.createElement('div'),m=document.createElement(o.video?'video':'img'),s=document.createElement('span');
+  m.src=URL.createObjectURL(o.blob)+(o.video?'#t=0.1':'');urls.push(m.src.split('#')[0]);s.textContent=(o.video?'Video':o.score)+(o.fav?' ★':'');d.append(m,s);d.onclick=()=>pick(o);$('items').append(d)}}
+$('sort').onchange=list;
+const names=['Exposure','Contrast','Saturation','Warmth','Shadows'],zero=()=>[0,0,0,0,0];
+const presets={Original:[0,0,0,0,0],Natural:[3,5,5,0,8],Golden:[5,8,10,30,5],Cinematic:[-5,20,-15,-8,10],Night:[18,5,-5,0,30],Mono:[0,15,-100,0,0]};
+async function pick(o){if(o.video)return exportItem(o);cur=o;img=await createImageBitmap(o.blob);adj=zero();hist=[];
+ go('edit');$('none').hidden=true;$('tools').hidden=false;$('info').textContent=`${o.w} × ${o.h} JPEG, ${new Date(o.t).toLocaleString()}, score ${o.score}`;sync()}
+function render(c,max){const k=Math.min(1,max/Math.max(img.width,img.height)),x=c.getContext('2d');c.width=img.width*k;c.height=img.height*k;x.drawImage(img,0,0,c.width,c.height);
+ const D=x.getImageData(0,0,c.width,c.height),d=D.data,[ex,co,sa,wa,sh]=adj,gain=2**(ex/50),cf=1+co/100,sf=1+sa/100;
+ for(let i=0;i<d.length;i+=4){let r=d[i]*gain,g=d[i+1]*gain,b=d[i+2]*gain;let l=.299*r+.587*g+.114*b;const lift=sh*.8*Math.max(0,1-l/128);
+  r=l+(r-l)*sf+wa*.4+lift;g=l+(g-l)*sf+lift;b=l+(b-l)*sf-wa*.4+lift;
+  d[i]=(r-128)*cf+128;d[i+1]=(g-128)*cf+128;d[i+2]=(b-128)*cf+128}
+ x.putImageData(D,0,0)}
+function sync(){render($('c'),1000);$('sliders').innerHTML='';names.forEach((n,j)=>{const l=document.createElement('label'),i=document.createElement('input');l.textContent=n;i.type='range';i.min=-100;i.max=100;i.value=adj[j];
+ i.onchange=()=>{hist.push([...adj]);adj[j]=+i.value;render($('c'),1000)};l.append(i);$('sliders').append(l)})}
+for(const [n,p] of Object.entries(presets)){const b=document.createElement('button');b.textContent=n;b.onclick=()=>{hist.push([...adj]);adj=[...p];sync()};$('presets').append(b)}
+$('undo').onclick=()=>{if(hist.length){adj=hist.pop();sync()}};
+const full=async()=>{const c=document.createElement('canvas');render(c,4096);return{c,blob:await toBlob(c)}};
+$('copy').onclick=async()=>{const{c,blob}=await full();await put({t:Date.now(),blob,w:c.width,h:c.height,score:measure(c,c.width,c.height).score});alert('Copy saved to Library. The original is unchanged.')};
+async function exportItem(o){const ext=o.video?(o.blob.type.includes('mp4')?'mp4':'webm'):'jpg',f=new File([o.blob],'ANTS-'+o.t+'.'+ext,{type:o.blob.type});
+ if(navigator.canShare?.({files:[f]}))return navigator.share({files:[f]}).catch(()=>{});
+ const a=document.createElement('a');a.href=URL.createObjectURL(f);a.download=f.name;a.click()}
+let ready;
+$('share').onclick=async()=>{if(!ready||ready.key!==cur.t+':'+adj){const{blob}=await full();ready={key:cur.t+':'+adj,blob};$('share').textContent='Tap again to export';return}
+ $('share').textContent='Export';exportItem({t:Date.now(),blob:ready.blob})};
+$('fav').onclick=async()=>{cur.fav=!cur.fav;await put(cur);alert(cur.fav?'Added to favorites':'Removed from favorites')};
+$('del').onclick=async()=>{if(!confirm('Delete this photo permanently?'))return;await tx('readwrite',s=>s.delete(cur.t));$('tools').hidden=true;$('none').hidden=false;go('lib')};
+go('cam');
+</script></body></html>
